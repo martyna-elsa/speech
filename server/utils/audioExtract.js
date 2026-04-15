@@ -72,4 +72,21 @@ async function extractAudioSegments(inputFile, segments, outputFile) {
   return outputFile;
 }
 
-module.exports = { extractAudioSegments };
+/**
+ * Converts the full recording to a WAV file (no segment cutting).
+ * Used when the transcript has no timestamps but the candidate is present.
+ */
+async function convertFullAudio(inputFile, outputFile) {
+  await execFileAsync('ffmpeg', [
+    '-y',
+    '-i',  inputFile,
+    '-vn',
+    '-acodec', 'pcm_s16le',
+    '-ar', '16000',
+    '-ac', '1',
+    outputFile
+  ]);
+  return outputFile;
+}
+
+module.exports = { extractAudioSegments, convertFullAudio };

@@ -58,7 +58,9 @@ export default function ScoreCard({ scores, candidateName }: ScoreCardProps) {
       <div style={styles.header}>
         <h3 style={styles.title}>Scores</h3>
         <span style={styles.segments}>
-          {scores.segmentsFound} segment{scores.segmentsFound !== 1 ? 's' : ''} analyzed
+          {scores.segmentsFound === 'full audio'
+            ? 'Full recording analyzed'
+            : `${scores.segmentsFound} segment${scores.segmentsFound !== 1 ? 's' : ''} analyzed`}
         </span>
       </div>
 

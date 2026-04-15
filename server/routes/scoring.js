@@ -7,7 +7,7 @@ const FormData = require('form-data');
 const { v4: uuidv4 } = require('uuid');
 const mammoth = require('mammoth');
 const { extractSegments } = require('../utils/transcriptParser');
-const { extractAudioSegments } = require('../utils/audioExtract');
+const { extractAudioSegments, convertFullAudio } = require('../utils/audioExtract');
 const { updateCandidate, candidates } = require('./candidates');
 
 async function readTranscriptFile(filePath) {
@@ -87,17 +87,24 @@ router.post('/score/:candidateId', async (req, res) => {
     const transcriptContent = await readTranscriptFile(candidate.transcriptPath);
     const segments = extractSegments(transcriptContent, candidate.name);
 
-    if (segments.length === 0) {
+    // Speaker not found in transcript at all
+    if (Array.isArray(segments) && segments.length === 0) {
       return res.status(422).json({
-        error: `No speech segments found for "${candidate.name}" in the transcript. ` +
-               'Make sure the transcript contains the candidate\'s name as a speaker label.',
-        hint: 'The transcript should contain lines like "Name: text" with timestamps or in SRT/VTT format.',
+        error: `"${candidate.name}" was not found as a speaker in the transcript.`,
+        hint: 'Make sure the transcript contains the candidate\'s name followed by a colon, e.g. "Martyna Malinowska: ..."',
       });
     }
 
     // 2. Extract audio
     const extractedPath = path.join(UPLOADS_DIR, `extracted_${candidateId}_${Date.now()}.wav`);
-    await extractAudioSegments(candidate.recordingPath, segments, extractedPath);
+    const usingFullAudio = segments === null || segments.useFullAudio === true;
+
+    if (usingFullAudio) {
+      // Transcript has no timestamps — convert full recording to WAV
+      await convertFullAudio(candidate.recordingPath, extractedPath);
+    } else {
+      await extractAudioSegments(candidate.recordingPath, segments, extractedPath);
+    }
 
     // 3. Send to ELSA scoring API
     const form = new FormData();
@@ -137,7 +144,7 @@ router.post('/score/:candidateId', async (req, res) => {
             vocabulary:    { score: general.elsa?.vocabulary_score,    cefr: general.cefr?.vocabulary_cefr },
           }
         : null,
-      segmentsFound: segments.length,
+      segmentsFound: usingFullAudio ? 'full audio' : segments.length,
       extractedAudioPath: extractedPath,
       scoredAt: new Date().toISOString(),
     };

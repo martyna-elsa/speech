@@ -5,14 +5,14 @@
  * Supports common formats:
  *  - SRT:  index\nHH:MM:SS,ms --> HH:MM:SS,ms\nSpeaker: text
  *  - VTT:  HH:MM:SS.ms --> HH:MM:SS.ms\nSpeaker: text
- *  - Zoom: Speaker HH:MM:SS\ntext
- *  - Plain: Speaker Name [HH:MM:SS]: text
+ *  - Zoom: Speaker\tHH:MM:SS\ntext
+ *  - Plain with timestamps: Speaker Name [HH:MM:SS - HH:MM:SS]: text
  *  - JSON: [{speaker, start, end, text}]
+ *  - No-timestamp plain: Speaker Name: text  (falls back to full audio)
  */
 
 function timeToSeconds(timeStr) {
   if (!timeStr) return 0;
-  // Remove milliseconds portion variants: 00:01:23,456 | 00:01:23.456 | 00:01:23
   const clean = timeStr.replace(',', '.').trim();
   const parts = clean.split(':');
   if (parts.length === 3) {
@@ -30,8 +30,22 @@ function normalizeName(name) {
   return name.trim().toLowerCase();
 }
 
+function nameMatches(speaker, candidateName) {
+  const s = normalizeName(speaker);
+  const c = normalizeName(candidateName);
+  if (s === c) return true;
+  if (s.includes(c) || c.includes(s)) return true;
+  // Match on first name only (e.g. "Martyna" matches "Martyna Malinowska")
+  const firstWord = c.split(' ')[0];
+  if (firstWord.length > 2 && s.startsWith(firstWord)) return true;
+  return false;
+}
+
+/**
+ * Returns segments array. If empty but speaker IS present (no timestamps),
+ * returns { useFullAudio: true }. If speaker not found, returns [].
+ */
 function extractSegments(content, candidateName) {
-  const normalizedCandidate = normalizeName(candidateName);
   const segments = [];
 
   // ── Try JSON format first ──────────────────────────────────────────────────
@@ -40,8 +54,7 @@ function extractSegments(content, candidateName) {
     if (Array.isArray(json)) {
       for (const entry of json) {
         const speaker = entry.speaker || entry.name || entry.speaker_name || '';
-        if (normalizeName(speaker).includes(normalizedCandidate) ||
-            normalizedCandidate.includes(normalizeName(speaker).split(' ')[0])) {
+        if (nameMatches(speaker, candidateName)) {
           const start = typeof entry.start === 'number' ? entry.start : timeToSeconds(entry.start);
           const end   = typeof entry.end   === 'number' ? entry.end   : timeToSeconds(entry.end);
           if (end > start) segments.push({ start, end });
@@ -49,12 +62,9 @@ function extractSegments(content, candidateName) {
       }
       if (segments.length > 0) return segments;
     }
-  } catch (_) {
-    // not JSON
-  }
+  } catch (_) {}
 
   // ── SRT format ────────────────────────────────────────────────────────────
-  // Block: \d+\nHH:MM:SS,ms --> HH:MM:SS,ms\n[Speaker: ]text
   const srtBlockRe = /\d+\r?\n(\d{2}:\d{2}:\d{2}[,\.]\d{3})\s*-->\s*(\d{2}:\d{2}:\d{2}[,\.]\d{3})\r?\n([\s\S]*?)(?=\r?\n\r?\n|\r?\n\d+\r?\n|$)/g;
   let srtMatch;
   let srtFound = false;
@@ -62,12 +72,10 @@ function extractSegments(content, candidateName) {
     srtFound = true;
     const startSec = timeToSeconds(srtMatch[1]);
     const endSec   = timeToSeconds(srtMatch[2]);
-    const text      = srtMatch[3].trim();
-    // Speaker name usually prefixes text as "Name: ..."
+    const text     = srtMatch[3].trim();
     const speakerMatch = text.match(/^([^:\n]+):/);
     const speaker = speakerMatch ? speakerMatch[1].trim() : '';
-    if (speaker && (normalizeName(speaker).includes(normalizedCandidate) ||
-        normalizedCandidate.includes(normalizeName(speaker).split(' ')[0]))) {
+    if (speaker && nameMatches(speaker, candidateName)) {
       segments.push({ start: startSec, end: endSec });
     }
   }
@@ -81,18 +89,16 @@ function extractSegments(content, candidateName) {
     vttFound = true;
     const startSec = timeToSeconds(vttMatch[1]);
     const endSec   = timeToSeconds(vttMatch[2]);
-    const text      = vttMatch[3].trim();
+    const text     = vttMatch[3].trim();
     const speakerMatch = text.match(/^<v ([^>]+)>/) || text.match(/^([^:\n]+):/);
     const speaker = speakerMatch ? speakerMatch[1].trim() : '';
-    if (speaker && (normalizeName(speaker).includes(normalizedCandidate) ||
-        normalizedCandidate.includes(normalizeName(speaker).split(' ')[0]))) {
+    if (speaker && nameMatches(speaker, candidateName)) {
       segments.push({ start: startSec, end: endSec });
     }
   }
   if (vttFound && segments.length > 0) return segments;
 
-  // ── Zoom-style plain text ─────────────────────────────────────────────────
-  // "Speaker Name  0:00:05\nSome text\n"
+  // ── Zoom tab-separated: "Speaker Name\t0:00:05\ntext" ────────────────────
   const zoomRe = /^(.+?)\t(\d{1,2}:\d{2}:\d{2})\r?\n([\s\S]*?)(?=\n.+?\t\d|$)/gm;
   let zoomMatch;
   let zoomFound = false;
@@ -100,27 +106,39 @@ function extractSegments(content, candidateName) {
     zoomFound = true;
     const speaker  = zoomMatch[1].trim();
     const startSec = timeToSeconds(zoomMatch[2]);
-    if (normalizeName(speaker).includes(normalizedCandidate) ||
-        normalizedCandidate.includes(normalizeName(speaker).split(' ')[0])) {
-      segments.push({ start: startSec, end: startSec + 30 }); // estimate 30s
+    if (nameMatches(speaker, candidateName)) {
+      segments.push({ start: startSec, end: startSec + 30 });
     }
   }
   if (zoomFound && segments.length > 0) return segments;
 
-  // ── Fallback: generic "Speaker [HH:MM:SS - HH:MM:SS]: text" ─────────────
+  // ── Generic "Speaker [HH:MM:SS - HH:MM:SS]: text" ────────────────────────
   const genericRe = /^([^\[\n]+)\s*\[(\d{1,2}:\d{2}(?::\d{2})?)\s*[-–]\s*(\d{1,2}:\d{2}(?::\d{2})?)\]/gm;
   let genMatch;
   while ((genMatch = genericRe.exec(content)) !== null) {
     const speaker  = genMatch[1].trim();
     const startSec = timeToSeconds(genMatch[2]);
     const endSec   = timeToSeconds(genMatch[3]);
-    if (normalizeName(speaker).includes(normalizedCandidate) ||
-        normalizedCandidate.includes(normalizeName(speaker).split(' ')[0])) {
+    if (nameMatches(speaker, candidateName)) {
       segments.push({ start: startSec, end: endSec });
     }
   }
+  if (segments.length > 0) return segments;
 
-  return segments;
+  // ── No-timestamp plain text: "Speaker Name: text" ────────────────────────
+  // If we find the candidate's name as a speaker label but no timestamps,
+  // signal that the full audio should be used.
+  const plainSpeakerRe = /^([A-Z][^\n:]{1,60}):\s*.+/gm;
+  let plainMatch;
+  while ((plainMatch = plainSpeakerRe.exec(content)) !== null) {
+    const speaker = plainMatch[1].trim();
+    if (nameMatches(speaker, candidateName)) {
+      return { useFullAudio: true };
+    }
+  }
+
+  // Speaker not found in transcript at all
+  return [];
 }
 
-module.exports = { extractSegments, timeToSeconds };
+module.exports = { extractSegments, timeToSeconds, nameMatches };
