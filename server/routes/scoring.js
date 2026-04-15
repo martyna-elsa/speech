@@ -5,9 +5,19 @@ const fs = require('fs');
 const axios = require('axios');
 const FormData = require('form-data');
 const { v4: uuidv4 } = require('uuid');
+const mammoth = require('mammoth');
 const { extractSegments } = require('../utils/transcriptParser');
 const { extractAudioSegments } = require('../utils/audioExtract');
 const { updateCandidate, candidates } = require('./candidates');
+
+async function readTranscriptFile(filePath) {
+  const ext = path.extname(filePath).toLowerCase();
+  if (ext === '.docx') {
+    const result = await mammoth.extractRawText({ path: filePath });
+    return result.value;
+  }
+  return fs.readFileSync(filePath, 'utf8');
+}
 
 const router = express.Router();
 
@@ -74,7 +84,7 @@ router.post('/score/:candidateId', async (req, res) => {
 
   try {
     // 1. Parse transcript for candidate segments
-    const transcriptContent = fs.readFileSync(candidate.transcriptPath, 'utf8');
+    const transcriptContent = await readTranscriptFile(candidate.transcriptPath);
     const segments = extractSegments(transcriptContent, candidate.name);
 
     if (segments.length === 0) {

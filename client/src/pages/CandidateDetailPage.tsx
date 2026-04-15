@@ -119,14 +119,14 @@ export default function CandidateDetailPage() {
                       {candidate.transcriptName ? (
                         <div style={styles.uploadedName}>✓ {candidate.transcriptName}</div>
                       ) : (
-                        <div style={styles.uploadHint}>SRT, VTT, JSON, or plain text</div>
+                        <div style={styles.uploadHint}>SRT, VTT, JSON, DOCX, or plain text</div>
                       )}
                     </div>
                   </div>
                   <input
                     ref={transcriptRef}
                     type="file"
-                    accept=".srt,.vtt,.txt,.json"
+                    accept=".srt,.vtt,.txt,.json,.docx"
                     style={styles.fileInput}
                     id="transcript-upload"
                   />
