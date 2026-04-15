@@ -1,9 +1,34 @@
 const express = require('express');
 const { v4: uuidv4 } = require('uuid');
+const path = require('path');
+const fs = require('fs');
+
 const router = express.Router();
 
-// In-memory store (no DB required)
-const candidates = new Map();
+// File-based persistence — survives server restarts
+const DATA_DIR = path.join(__dirname, '../../data');
+const DATA_FILE = path.join(DATA_DIR, 'candidates.json');
+
+if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+
+function load() {
+  try {
+    if (fs.existsSync(DATA_FILE)) {
+      const raw = fs.readFileSync(DATA_FILE, 'utf8');
+      const arr = JSON.parse(raw);
+      const map = new Map();
+      arr.forEach(c => map.set(c.id, c));
+      return map;
+    }
+  } catch (_) {}
+  return new Map();
+}
+
+function save(map) {
+  fs.writeFileSync(DATA_FILE, JSON.stringify(Array.from(map.values()), null, 2), 'utf8');
+}
+
+const candidates = load();
 
 // GET /api/candidates
 router.get('/', (req, res) => {
@@ -27,6 +52,7 @@ router.post('/', (req, res) => {
     scores: null,
   };
   candidates.set(id, candidate);
+  save(candidates);
   res.status(201).json(candidate);
 });
 
@@ -43,6 +69,7 @@ router.delete('/:id', (req, res) => {
     return res.status(404).json({ error: 'Candidate not found' });
   }
   candidates.delete(req.params.id);
+  save(candidates);
   res.json({ success: true });
 });
 
@@ -52,6 +79,7 @@ function updateCandidate(id, patch) {
   if (!existing) return null;
   const updated = { ...existing, ...patch };
   candidates.set(id, updated);
+  save(candidates);
   return updated;
 }
 
