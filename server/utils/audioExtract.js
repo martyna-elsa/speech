@@ -1,82 +1,105 @@
 const { execFile } = require('child_process');
 const path = require('path');
-const fs = require('fs');
+const fs   = require('fs');
 const { promisify } = require('util');
 
 const execFileAsync = promisify(execFile);
 
 /**
- * Extracts and concatenates audio segments from a recording file.
- * @param {string} inputFile  - path to the source audio/video file
- * @param {Array}  segments   - [{start, end}] in seconds
- * @param {string} outputFile - path for the merged output WAV
+ * Merge segments whose gap is smaller than `gapSec` seconds.
+ * Also removes zero/negative-duration entries.
+ * This dramatically reduces the number of FFmpeg operations needed.
+ */
+function mergeSegments(segments, gapSec = 1.5) {
+  const valid = segments
+    .filter(s => s.end > s.start)
+    .sort((a, b) => a.start - b.start);
+
+  if (valid.length === 0) return [];
+
+  const merged = [{ ...valid[0] }];
+  for (let i = 1; i < valid.length; i++) {
+    const last = merged[merged.length - 1];
+    if (valid[i].start - last.end <= gapSec) {
+      // Extend current segment
+      last.end = Math.max(last.end, valid[i].end);
+    } else {
+      merged.push({ ...valid[i] });
+    }
+  }
+  return merged;
+}
+
+/**
+ * Extracts and concatenates the candidate's speech segments from a recording.
+ *
+ * Uses a single FFmpeg pass with filter_complex so the input file is decoded
+ * only once regardless of how many segments there are — much faster than
+ * running FFmpeg N times sequentially.
+ *
+ * @param {string} inputFile  - source audio / video file
+ * @param {Array}  segments   - [{start, end}] in seconds (raw, unmerged)
+ * @param {string} outputFile - path for the output WAV
  */
 async function extractAudioSegments(inputFile, segments, outputFile) {
   if (!segments || segments.length === 0) {
     throw new Error('No segments provided for extraction');
   }
 
-  const tmpDir = path.dirname(outputFile);
-  const segmentFiles = [];
+  // Merge close segments first — reduces 122 → ~20 typical
+  const merged = mergeSegments(segments, 1.5);
+  console.log(`[audioExtract] ${segments.length} raw segments → ${merged.length} after merging`);
 
-  // Extract each segment
-  for (let i = 0; i < segments.length; i++) {
-    const { start, end } = segments[i];
-    const duration = end - start;
-    if (duration <= 0) continue;
+  if (merged.length === 0) {
+    throw new Error('No valid audio segments after merging');
+  }
 
-    const segFile = path.join(tmpDir, `seg_${i}_${Date.now()}.wav`);
-    segmentFiles.push(segFile);
-
-    // Use output seeking (-ss after -i) for frame-accurate cuts.
-    // This is slower than input seeking but avoids keyframe misalignment.
+  if (merged.length === 1) {
+    // Single segment — simple and fast
+    const { start, end } = merged[0];
     await execFileAsync('ffmpeg', [
       '-y',
-      '-i',  inputFile,
       '-ss', String(start),
-      '-t',  String(duration),
-      '-vn',                     // no video
-      '-acodec', 'pcm_s16le',   // WAV PCM
-      '-ar', '16000',            // 16 kHz (good for speech recognition / scoring)
-      '-ac', '1',                // mono
-      segFile
+      '-i',  inputFile,
+      '-t',  String(end - start),
+      '-vn',
+      '-acodec', 'pcm_s16le',
+      '-ar',     '16000',
+      '-ac',     '1',
+      outputFile,
     ]);
-  }
-
-  if (segmentFiles.length === 0) {
-    throw new Error('No valid audio segments could be extracted');
-  }
-
-  if (segmentFiles.length === 1) {
-    // Only one segment — just rename/copy
-    fs.renameSync(segmentFiles[0], outputFile);
     return outputFile;
   }
 
-  // Build a concat list file
-  const concatList = path.join(tmpDir, `concat_${Date.now()}.txt`);
-  const listContent = segmentFiles.map(f => `file '${f}'`).join('\n');
-  fs.writeFileSync(concatList, listContent, 'utf8');
+  // Multiple segments — single-pass filter_complex
+  // Reads the input file once and trims/concatenates internally.
+  // Format:
+  //   [0:a]atrim=start=S:end=E,asetpts=PTS-STARTPTS[s0]; ... [s0][s1]...concat=n=N:v=0:a=1[out]
+  const filterParts = merged.map((seg, i) =>
+    `[0:a]atrim=start=${seg.start}:end=${seg.end},asetpts=PTS-STARTPTS[s${i}]`
+  );
+  const concatInputs = merged.map((_, i) => `[s${i}]`).join('');
+  const filterComplex =
+    filterParts.join(';') + ';' +
+    `${concatInputs}concat=n=${merged.length}:v=0:a=1[out]`;
 
   await execFileAsync('ffmpeg', [
     '-y',
-    '-f', 'concat',
-    '-safe', '0',
-    '-i', concatList,
-    '-c', 'copy',
-    outputFile
-  ]);
-
-  // Cleanup temp files
-  segmentFiles.forEach(f => { try { fs.unlinkSync(f); } catch (_) {} });
-  try { fs.unlinkSync(concatList); } catch (_) {}
+    '-i',  inputFile,
+    '-filter_complex', filterComplex,
+    '-map', '[out]',
+    '-acodec', 'pcm_s16le',
+    '-ar',     '16000',
+    '-ac',     '1',
+    outputFile,
+  ], { maxBuffer: 100 * 1024 * 1024 });
 
   return outputFile;
 }
 
 /**
- * Converts the full recording to a WAV file (no segment cutting).
- * Used when the transcript has no timestamps but the candidate is present.
+ * Converts the full recording to a WAV (no segment cutting).
+ * Used when transcript has no timestamps but candidate is present.
  */
 async function convertFullAudio(inputFile, outputFile) {
   await execFileAsync('ffmpeg', [
@@ -86,7 +109,7 @@ async function convertFullAudio(inputFile, outputFile) {
     '-acodec', 'pcm_s16le',
     '-ar', '16000',
     '-ac', '1',
-    outputFile
+    outputFile,
   ]);
   return outputFile;
 }
