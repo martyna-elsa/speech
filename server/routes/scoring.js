@@ -91,7 +91,7 @@ router.post('/score/:candidateId/:meetingId', async (req, res) => {
     const segments = extractSegments(transcriptContent, candidate.name);
 
     if (Array.isArray(segments)) {
-      console.log(`[scoring] ${candidate.name} / ${meeting.name}: ${segments.length} segments`, segments.slice(0, 5));
+      console.log(`[scoring] ${candidate.name} / ${meeting.name}: ${segments.length} raw segments`);
     } else {
       console.log(`[scoring] ${candidate.name} / ${meeting.name}: useFullAudio`);
     }
@@ -103,6 +103,24 @@ router.post('/score/:candidateId/:meetingId', async (req, res) => {
       });
     }
 
+    // Keep only long segments (>= 20s) — these are continuous monologues where
+    // the candidate is clearly speaking without interruption. Short segments
+    // from back-and-forth exchanges are unreliable with proportional timing
+    // and risk including other speakers' voices.
+    const MIN_SEGMENT_SEC = 20;
+    let filteredSegments = segments;
+    if (Array.isArray(segments)) {
+      filteredSegments = segments.filter(s => (s.end - s.start) >= MIN_SEGMENT_SEC);
+      console.log(`[scoring] kept ${filteredSegments.length} segments >= ${MIN_SEGMENT_SEC}s (dropped ${segments.length - filteredSegments.length} short ones)`);
+      if (filteredSegments.length === 0) {
+        // Fallback: no long segments found, use the longest 3 we have
+        filteredSegments = [...segments]
+          .sort((a, b) => (b.end - b.start) - (a.end - a.start))
+          .slice(0, 3);
+        console.log(`[scoring] fallback: using top-3 longest segments`);
+      }
+    }
+
     // 2. Extract candidate-only audio
     const extractedPath = path.join(UPLOADS_DIR, `extracted_${candidateId}_${meetingId}_${Date.now()}.wav`);
     const usingFullAudio = segments === null || segments.useFullAudio === true;
@@ -110,7 +128,7 @@ router.post('/score/:candidateId/:meetingId', async (req, res) => {
     if (usingFullAudio) {
       await convertFullAudio(meeting.recordingPath, extractedPath);
     } else {
-      await extractAudioSegments(meeting.recordingPath, segments, extractedPath);
+      await extractAudioSegments(meeting.recordingPath, filteredSegments, extractedPath);
     }
 
     // 3. Send to ELSA scoring API
@@ -146,7 +164,7 @@ router.post('/score/:candidateId/:meetingId', async (req, res) => {
         grammar:       { score: general.elsa?.grammar_score,       cefr: general.cefr?.grammar_cefr },
         vocabulary:    { score: general.elsa?.vocabulary_score,    cefr: general.cefr?.vocabulary_cefr },
       } : null,
-      segmentsFound:      usingFullAudio ? 'full audio' : segments.length,
+      segmentsFound:      usingFullAudio ? 'full audio' : filteredSegments.length,
       extractedAudioFile: path.basename(extractedPath),
       scoredAt:           new Date().toISOString(),
     };
