@@ -55,7 +55,9 @@ export default function ScoreCard({ scores, candidateName, candidateId }: ScoreC
   ];
 
   const audioUrl = `/api/scoring/audio/${candidateId}`;
-  const hasAudio = !!scores?.extractedAudioFile;
+  const hasAudioFile = !!scores?.extractedAudioFile;
+  const hasAudioLegacy = !hasAudioFile && !!scores?.extractedAudioPath;
+  const hasAudio = hasAudioFile || hasAudioLegacy;
 
   return (
     <>
@@ -68,28 +70,29 @@ export default function ScoreCard({ scores, candidateName, candidateId }: ScoreC
               <div>
                 <div style={styles.audioLabel}>Extracted Audio</div>
                 <div style={styles.audioSub}>
-                  {scores.segmentsFound === 'full audio'
-                    ? 'Full recording (no timestamps in transcript)'
-                    : `${scores.segmentsFound} segment${scores.segmentsFound !== 1 ? 's' : ''} stitched together`}
-                  {' — '}verify this is {candidateName.split(' ')[0]} speaking
+                  {hasAudioLegacy
+                    ? 'Audio was not retained from previous scoring — re-score to enable playback'
+                    : <>
+                        {scores.segmentsFound === 'full audio'
+                          ? 'Full recording (no timestamps in transcript)'
+                          : `${scores.segmentsFound} segment${scores.segmentsFound !== 1 ? 's' : ''} stitched together`}
+                        {' — '}verify this is {candidateName.split(' ')[0]} speaking
+                      </>
+                  }
                 </div>
               </div>
             </div>
-            <a
-              href={audioUrl}
-              download
-              style={styles.downloadBtn}
-            >
-              ↓ Download WAV
-            </a>
+            {hasAudioFile && (
+              <a href={audioUrl} download style={styles.downloadBtn}>
+                ↓ Download WAV
+              </a>
+            )}
           </div>
-          <audio
-            controls
-            src={audioUrl}
-            style={styles.player}
-          >
-            Your browser does not support audio playback.
-          </audio>
+          {hasAudioFile && (
+            <audio controls src={audioUrl} style={styles.player}>
+              Your browser does not support audio playback.
+            </audio>
+          )}
         </div>
       )}
 

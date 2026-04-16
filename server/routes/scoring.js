@@ -165,7 +165,8 @@ router.get('/audio/:candidateId', (req, res) => {
   const candidate = candidates.get(req.params.candidateId);
   if (!candidate) return res.status(404).json({ error: 'Candidate not found' });
 
-  const filename = candidate.scores?.extractedAudioFile;
+  const filename = candidate.scores?.extractedAudioFile
+    || (candidate.scores?.extractedAudioPath ? path.basename(candidate.scores.extractedAudioPath) : null);
   if (!filename) return res.status(404).json({ error: 'No extracted audio available. Score the candidate first.' });
 
   const filePath = path.join(UPLOADS_DIR, filename);
