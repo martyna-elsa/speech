@@ -207,7 +207,7 @@ export default function CandidateDetailPage() {
           {/* Right: Scores */}
           <div style={styles.col}>
             {hasScores ? (
-              <ScoreCard scores={candidate.scores} candidateName={candidate.name} />
+              <ScoreCard scores={candidate.scores} candidateName={candidate.name} candidateId={candidate.id} />
             ) : (
               <div style={styles.noScores}>
                 <div style={styles.noScoresIcon}>📊</div>

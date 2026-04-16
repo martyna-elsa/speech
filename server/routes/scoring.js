@@ -145,14 +145,12 @@ router.post('/score/:candidateId', async (req, res) => {
           }
         : null,
       segmentsFound: usingFullAudio ? 'full audio' : segments.length,
-      extractedAudioPath: extractedPath,
+      extractedAudioFile: path.basename(extractedPath),
       scoredAt: new Date().toISOString(),
     };
 
     updateCandidate(candidateId, { scores });
-
-    // Cleanup extracted file
-    try { fs.unlinkSync(extractedPath); } catch (_) {}
+    // Keep extracted file for download/verification — not deleted
 
     res.json({ success: true, scores, candidate: candidates.get(candidateId) });
   } catch (err) {
@@ -160,6 +158,25 @@ router.post('/score/:candidateId', async (req, res) => {
     const message = err.response?.data?.message || err.response?.data || err.message || 'Scoring failed';
     res.status(status).json({ error: String(message) });
   }
+});
+
+// GET /api/scoring/audio/:candidateId — stream the extracted WAV for download
+router.get('/audio/:candidateId', (req, res) => {
+  const candidate = candidates.get(req.params.candidateId);
+  if (!candidate) return res.status(404).json({ error: 'Candidate not found' });
+
+  const filename = candidate.scores?.extractedAudioFile;
+  if (!filename) return res.status(404).json({ error: 'No extracted audio available. Score the candidate first.' });
+
+  const filePath = path.join(UPLOADS_DIR, filename);
+  if (!fs.existsSync(filePath)) {
+    return res.status(404).json({ error: 'Audio file not found on disk.' });
+  }
+
+  const safeName = candidate.name.replace(/[^a-z0-9_\-]/gi, '_') + '_extracted.wav';
+  res.setHeader('Content-Type', 'audio/wav');
+  res.setHeader('Content-Disposition', `attachment; filename="${safeName}"`);
+  fs.createReadStream(filePath).pipe(res);
 });
 
 module.exports = router;

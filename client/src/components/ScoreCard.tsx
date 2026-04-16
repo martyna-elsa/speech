@@ -3,6 +3,7 @@ import React, { useState } from 'react';
 interface ScoreCardProps {
   scores: any;
   candidateName: string;
+  candidateId: string;
 }
 
 const CEFR_COLORS: Record<string, string> = {
@@ -41,7 +42,7 @@ function ScoreBar({ score, max = 100 }: { score: number | null; max?: number }) 
   );
 }
 
-export default function ScoreCard({ scores, candidateName }: ScoreCardProps) {
+export default function ScoreCard({ scores, candidateName, candidateId }: ScoreCardProps) {
   const [showRaw, setShowRaw] = useState(false);
   const s = scores?.summary;
 
@@ -53,70 +54,143 @@ export default function ScoreCard({ scores, candidateName }: ScoreCardProps) {
     { label: 'Vocabulary',    score: s?.vocabulary?.score,    cefrLevel: s?.vocabulary?.cefr },
   ];
 
+  const audioUrl = `/api/scoring/audio/${candidateId}`;
+  const hasAudio = !!scores?.extractedAudioFile;
+
   return (
-    <div style={styles.card}>
-      <div style={styles.header}>
-        <h3 style={styles.title}>Scores</h3>
-        <span style={styles.segments}>
-          {scores.segmentsFound === 'full audio'
-            ? 'Full recording analyzed'
-            : `${scores.segmentsFound} segment${scores.segmentsFound !== 1 ? 's' : ''} analyzed`}
-        </span>
-      </div>
-
-      {/* Top-level scores */}
-      <div style={styles.topScores}>
-        <div style={styles.topScore}>
-          <div style={styles.topScoreValue}>{s?.eps ?? '—'}</div>
-          <div style={styles.topScoreLabel}>EPS Score</div>
-        </div>
-        <div style={styles.topScore}>
-          <div style={{ ...styles.topScoreValue, color: s?.cefr ? cefr(s.cefr).color : '#8b8fa8' }}>
-            {s?.cefr || '—'}
-          </div>
-          <div style={styles.topScoreLabel}>CEFR Level</div>
-        </div>
-        <div style={styles.topScore}>
-          <div style={styles.topScoreValue}>{s?.ielts ?? '—'}</div>
-          <div style={styles.topScoreLabel}>IELTS</div>
-        </div>
-      </div>
-
-      {/* Metric breakdown */}
-      <div style={styles.metrics}>
-        {metrics.map(m => {
-          const c = cefr(m.cefrLevel);
-          return (
-            <div key={m.label} style={styles.metric}>
-              <div style={styles.metricHeader}>
-                <span style={styles.metricLabel}>{m.label}</span>
-                <span style={{ ...styles.cefrPill, color: c.color, borderColor: c.color + '44', background: c.color + '11' }}>
-                  {c.label}
-                </span>
+    <>
+      {/* ── Extracted audio verification box ── */}
+      {hasAudio && (
+        <div style={styles.audioCard}>
+          <div style={styles.audioHeader}>
+            <div style={styles.audioTitle}>
+              <span style={styles.audioIcon}>🎧</span>
+              <div>
+                <div style={styles.audioLabel}>Extracted Audio</div>
+                <div style={styles.audioSub}>
+                  {scores.segmentsFound === 'full audio'
+                    ? 'Full recording (no timestamps in transcript)'
+                    : `${scores.segmentsFound} segment${scores.segmentsFound !== 1 ? 's' : ''} stitched together`}
+                  {' — '}verify this is {candidateName.split(' ')[0]} speaking
+                </div>
               </div>
-              <ScoreBar score={m.score} />
             </div>
-          );
-        })}
-      </div>
-
-      <div style={styles.footer}>
-        <span style={styles.scoredAt}>
-          Scored {new Date(scores.scoredAt).toLocaleString()}
-        </span>
-        <button style={styles.rawBtn} onClick={() => setShowRaw(v => !v)}>
-          {showRaw ? 'Hide raw JSON' : 'View raw JSON'}
-        </button>
-      </div>
-
-      {showRaw && (
-        <pre style={styles.raw}>{JSON.stringify(scores.raw, null, 2)}</pre>
+            <a
+              href={audioUrl}
+              download
+              style={styles.downloadBtn}
+            >
+              ↓ Download WAV
+            </a>
+          </div>
+          <audio
+            controls
+            src={audioUrl}
+            style={styles.player}
+          >
+            Your browser does not support audio playback.
+          </audio>
+        </div>
       )}
-    </div>
+
+      {/* ── Scores card ── */}
+      <div style={styles.card}>
+        <div style={styles.header}>
+          <h3 style={styles.title}>Scores</h3>
+          <span style={styles.segments}>
+            {scores.segmentsFound === 'full audio'
+              ? 'Full recording analyzed'
+              : `${scores.segmentsFound} segment${scores.segmentsFound !== 1 ? 's' : ''} analyzed`}
+          </span>
+        </div>
+
+        <div style={styles.topScores}>
+          <div style={styles.topScore}>
+            <div style={styles.topScoreValue}>{s?.eps ?? '—'}</div>
+            <div style={styles.topScoreLabel}>EPS Score</div>
+          </div>
+          <div style={styles.topScore}>
+            <div style={{ ...styles.topScoreValue, color: s?.cefr ? cefr(s.cefr).color : '#8b8fa8' }}>
+              {s?.cefr || '—'}
+            </div>
+            <div style={styles.topScoreLabel}>CEFR Level</div>
+          </div>
+          <div style={styles.topScore}>
+            <div style={styles.topScoreValue}>{s?.ielts ?? '—'}</div>
+            <div style={styles.topScoreLabel}>IELTS</div>
+          </div>
+        </div>
+
+        <div style={styles.metrics}>
+          {metrics.map(m => {
+            const c = cefr(m.cefrLevel);
+            return (
+              <div key={m.label} style={styles.metric}>
+                <div style={styles.metricHeader}>
+                  <span style={styles.metricLabel}>{m.label}</span>
+                  <span style={{ ...styles.cefrPill, color: c.color, borderColor: c.color + '44', background: c.color + '11' }}>
+                    {c.label}
+                  </span>
+                </div>
+                <ScoreBar score={m.score} />
+              </div>
+            );
+          })}
+        </div>
+
+        <div style={styles.footer}>
+          <span style={styles.scoredAt}>
+            Scored {new Date(scores.scoredAt).toLocaleString()}
+          </span>
+          <button style={styles.rawBtn} onClick={() => setShowRaw(v => !v)}>
+            {showRaw ? 'Hide raw JSON' : 'View raw JSON'}
+          </button>
+        </div>
+
+        {showRaw && (
+          <pre style={styles.raw}>{JSON.stringify(scores.raw, null, 2)}</pre>
+        )}
+      </div>
+    </>
   );
 }
 
 const styles: Record<string, React.CSSProperties> = {
+  audioCard: {
+    background: '#1a1d27',
+    border: '1px solid #2e3150',
+    borderRadius: 16,
+    padding: 20,
+    marginBottom: 16,
+  },
+  audioHeader: {
+    display: 'flex',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 12,
+    marginBottom: 14,
+  },
+  audioTitle: { display: 'flex', alignItems: 'flex-start', gap: 12 },
+  audioIcon: { fontSize: 22, marginTop: 2 },
+  audioLabel: { fontSize: 14, fontWeight: 600, color: '#e8eaf6', marginBottom: 3 },
+  audioSub: { fontSize: 12, color: '#8b8fa8', lineHeight: 1.4 },
+  downloadBtn: {
+    padding: '7px 14px',
+    borderRadius: 8,
+    border: '1px solid #2e3150',
+    background: '#22253a',
+    color: '#8a84ff',
+    fontSize: 13,
+    fontWeight: 500,
+    whiteSpace: 'nowrap',
+    flexShrink: 0,
+  },
+  player: {
+    width: '100%',
+    height: 36,
+    borderRadius: 8,
+    accentColor: '#6c63ff',
+  },
   card: {
     background: '#1a1d27',
     border: '1px solid #2e3150',
