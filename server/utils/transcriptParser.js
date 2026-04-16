@@ -97,9 +97,11 @@ function turnsToSegments(turns, blockStartSec, blockEndSec, candidateName) {
     const relStart = turn.charStart / totalChars;
     const relEnd   = turn.charEnd   / totalChars;
 
-    // Small buffer at end only (+0.3s) to avoid clipping the last word.
-    // No start buffer — adding one risks including the previous speaker.
-    const start = Math.max(0, blockStartSec + relStart * blockDuration);
+    // +0.5s start offset: proportional timing puts us at "CandidateName:" but
+    // the previous speaker is often still finishing their words at that position.
+    // Skipping 0.5s gives them time to finish before we start capturing.
+    // +0.3s end buffer: avoids clipping the candidate's last word.
+    const start = Math.max(0, blockStartSec + relStart * blockDuration + 0.5);
     const end   = blockStartSec + relEnd * blockDuration + 0.3;
 
     if (end > start) {

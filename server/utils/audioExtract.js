@@ -46,8 +46,9 @@ async function extractAudioSegments(inputFile, segments, outputFile) {
     throw new Error('No segments provided for extraction');
   }
 
-  // Merge close segments first — reduces 122 → ~20 typical
-  const merged = mergeSegments(segments, 1.5);
+  // Only merge truly overlapping segments (gap < 0).
+  // Any positive gap means another speaker is talking in between — don't bridge it.
+  const merged = mergeSegments(segments, 0);
   console.log(`[audioExtract] ${segments.length} raw segments → ${merged.length} after merging`);
 
   if (merged.length === 0) {
