@@ -1,14 +1,14 @@
 const express = require('express');
-const multer = require('multer');
-const path = require('path');
-const fs = require('fs');
-const axios = require('axios');
+const multer  = require('multer');
+const path    = require('path');
+const fs      = require('fs');
+const axios   = require('axios');
 const FormData = require('form-data');
 const { v4: uuidv4 } = require('uuid');
 const mammoth = require('mammoth');
-const { extractSegments } = require('../utils/transcriptParser');
+const { extractSegments }                    = require('../utils/transcriptParser');
 const { extractAudioSegments, convertFullAudio } = require('../utils/audioExtract');
-const { updateCandidate, candidates } = require('./candidates');
+const { updateMeeting, getCandidate, candidates } = require('./candidates');
 
 async function readTranscriptFile(filePath) {
   const ext = path.extname(filePath).toLowerCase();
@@ -33,18 +33,20 @@ const storage = multer.diskStorage({
 });
 const upload = multer({ storage, limits: { fileSize: 500 * 1024 * 1024 } });
 
-// POST /api/scoring/upload/:candidateId
-// Fields: transcript (text file), recording (audio/video)
+// ── POST /api/scoring/upload/:candidateId/:meetingId ──────────────────────
 router.post(
-  '/upload/:candidateId',
+  '/upload/:candidateId/:meetingId',
   upload.fields([
     { name: 'transcript', maxCount: 1 },
-    { name: 'recording', maxCount: 1 },
+    { name: 'recording',  maxCount: 1 },
   ]),
   (req, res) => {
-    const { candidateId } = req.params;
-    const candidate = candidates.get(candidateId);
+    const { candidateId, meetingId } = req.params;
+    const candidate = getCandidate(candidateId);
     if (!candidate) return res.status(404).json({ error: 'Candidate not found' });
+
+    const meeting = candidate.meetings.find(m => m.id === meetingId);
+    if (!meeting) return res.status(404).json({ error: 'Meeting not found' });
 
     const patch = {};
     if (req.files?.transcript?.[0]) {
@@ -55,45 +57,45 @@ router.post(
       patch.recordingPath = req.files.recording[0].path;
       patch.recordingName = req.files.recording[0].originalname;
     }
-
     if (Object.keys(patch).length === 0) {
       return res.status(400).json({ error: 'No files uploaded' });
     }
 
-    const updated = updateCandidate(candidateId, patch);
+    const updated = updateMeeting(candidateId, meetingId, patch);
     res.json(updated);
   }
 );
 
-// POST /api/scoring/score/:candidateId
-// Body: { sessionToken, scoringUrl }
-router.post('/score/:candidateId', async (req, res) => {
-  const { candidateId } = req.params;
+// ── POST /api/scoring/score/:candidateId/:meetingId ───────────────────────
+router.post('/score/:candidateId/:meetingId', async (req, res) => {
+  const { candidateId, meetingId } = req.params;
   const { sessionToken, scoringUrl } = req.body;
 
   if (!sessionToken || !scoringUrl) {
     return res.status(400).json({ error: 'sessionToken and scoringUrl are required' });
   }
 
-  const candidate = candidates.get(candidateId);
+  const candidate = getCandidate(candidateId);
   if (!candidate) return res.status(404).json({ error: 'Candidate not found' });
 
-  if (!candidate.transcriptPath || !candidate.recordingPath) {
+  const meeting = candidate.meetings.find(m => m.id === meetingId);
+  if (!meeting) return res.status(404).json({ error: 'Meeting not found' });
+
+  if (!meeting.transcriptPath || !meeting.recordingPath) {
     return res.status(400).json({ error: 'Both transcript and recording must be uploaded first' });
   }
 
   try {
-    // 1. Parse transcript for candidate segments
-    const transcriptContent = await readTranscriptFile(candidate.transcriptPath);
+    // 1. Parse transcript for candidate speech segments
+    const transcriptContent = await readTranscriptFile(meeting.transcriptPath);
     const segments = extractSegments(transcriptContent, candidate.name);
 
     if (Array.isArray(segments)) {
-      console.log(`[scoring] ${candidate.name}: ${segments.length} segments`, segments.slice(0,5));
+      console.log(`[scoring] ${candidate.name} / ${meeting.name}: ${segments.length} segments`, segments.slice(0, 5));
     } else {
-      console.log(`[scoring] ${candidate.name}: useFullAudio`, segments);
+      console.log(`[scoring] ${candidate.name} / ${meeting.name}: useFullAudio`);
     }
 
-    // Speaker not found in transcript at all
     if (Array.isArray(segments) && segments.length === 0) {
       return res.status(422).json({
         error: `"${candidate.name}" was not found as a speaker in the transcript.`,
@@ -101,15 +103,14 @@ router.post('/score/:candidateId', async (req, res) => {
       });
     }
 
-    // 2. Extract audio
-    const extractedPath = path.join(UPLOADS_DIR, `extracted_${candidateId}_${Date.now()}.wav`);
+    // 2. Extract candidate-only audio
+    const extractedPath = path.join(UPLOADS_DIR, `extracted_${candidateId}_${meetingId}_${Date.now()}.wav`);
     const usingFullAudio = segments === null || segments.useFullAudio === true;
 
     if (usingFullAudio) {
-      // Transcript has no timestamps — convert full recording to WAV
-      await convertFullAudio(candidate.recordingPath, extractedPath);
+      await convertFullAudio(meeting.recordingPath, extractedPath);
     } else {
-      await extractAudioSegments(candidate.recordingPath, segments, extractedPath);
+      await extractAudioSegments(meeting.recordingPath, segments, extractedPath);
     }
 
     // 3. Send to ELSA scoring API
@@ -122,65 +123,63 @@ router.post('/score/:candidateId', async (req, res) => {
     form.append('return_json', 'True');
 
     const scoringResponse = await axios.post(scoringUrl, form, {
-      headers: {
-        ...form.getHeaders(),
-        session_token: sessionToken,
-      },
+      headers: { ...form.getHeaders(), session_token: sessionToken },
       maxContentLength: Infinity,
       maxBodyLength: Infinity,
       timeout: 300000,
     });
 
-    // 4. Parse scores
-    const data = scoringResponse.data;
+    // 4. Parse & save scores
+    const data    = scoringResponse.data;
     const speaker = data?.speakers?.[0];
     const general = speaker?.metrics?.general_scores;
 
     const scores = {
       raw: data,
-      summary: general
-        ? {
-            eps: general.elsa?.eps_score,
-            cefr: general.cefr?.overall_cefr,
-            ielts: general.other_scores?.ielts_score,
-            pronunciation: { score: general.elsa?.pronunciation_score, cefr: general.cefr?.pronunciation_cefr },
-            intonation:    { score: general.elsa?.intonation_score,    cefr: general.cefr?.intonation_cefr },
-            fluency:       { score: general.elsa?.fluency_score,       cefr: general.cefr?.fluency_cefr },
-            grammar:       { score: general.elsa?.grammar_score,       cefr: general.cefr?.grammar_cefr },
-            vocabulary:    { score: general.elsa?.vocabulary_score,    cefr: general.cefr?.vocabulary_cefr },
-          }
-        : null,
-      segmentsFound: usingFullAudio ? 'full audio' : segments.length,
+      summary: general ? {
+        eps:           general.elsa?.eps_score,
+        cefr:          general.cefr?.overall_cefr,
+        ielts:         general.other_scores?.ielts_score,
+        pronunciation: { score: general.elsa?.pronunciation_score, cefr: general.cefr?.pronunciation_cefr },
+        intonation:    { score: general.elsa?.intonation_score,    cefr: general.cefr?.intonation_cefr },
+        fluency:       { score: general.elsa?.fluency_score,       cefr: general.cefr?.fluency_cefr },
+        grammar:       { score: general.elsa?.grammar_score,       cefr: general.cefr?.grammar_cefr },
+        vocabulary:    { score: general.elsa?.vocabulary_score,    cefr: general.cefr?.vocabulary_cefr },
+      } : null,
+      segmentsFound:      usingFullAudio ? 'full audio' : segments.length,
       extractedAudioFile: path.basename(extractedPath),
-      scoredAt: new Date().toISOString(),
+      scoredAt:           new Date().toISOString(),
     };
 
-    updateCandidate(candidateId, { scores });
-    // Keep extracted file for download/verification — not deleted
+    updateMeeting(candidateId, meetingId, { scores });
 
-    res.json({ success: true, scores, candidate: candidates.get(candidateId) });
+    res.json({ success: true, scores, meeting: candidate.meetings.find(m => m.id === meetingId) });
   } catch (err) {
-    const status = err.response?.status || 500;
+    const status  = err.response?.status || 500;
     const message = err.response?.data?.message || err.response?.data || err.message || 'Scoring failed';
     res.status(status).json({ error: String(message) });
   }
 });
 
-// GET /api/scoring/audio/:candidateId — stream the extracted WAV for download
-router.get('/audio/:candidateId', (req, res) => {
-  const candidate = candidates.get(req.params.candidateId);
+// ── GET /api/scoring/audio/:candidateId/:meetingId ────────────────────────
+router.get('/audio/:candidateId/:meetingId', (req, res) => {
+  const { candidateId, meetingId } = req.params;
+  const candidate = getCandidate(candidateId);
   if (!candidate) return res.status(404).json({ error: 'Candidate not found' });
 
-  const filename = candidate.scores?.extractedAudioFile
-    || (candidate.scores?.extractedAudioPath ? path.basename(candidate.scores.extractedAudioPath) : null);
-  if (!filename) return res.status(404).json({ error: 'No extracted audio available. Score the candidate first.' });
+  const meeting = candidate.meetings.find(m => m.id === meetingId);
+  if (!meeting) return res.status(404).json({ error: 'Meeting not found' });
+
+  const filename = meeting.scores?.extractedAudioFile
+    || (meeting.scores?.extractedAudioPath ? path.basename(meeting.scores.extractedAudioPath) : null);
+  if (!filename) return res.status(404).json({ error: 'No extracted audio available. Score the meeting first.' });
 
   const filePath = path.join(UPLOADS_DIR, filename);
   if (!fs.existsSync(filePath)) {
     return res.status(404).json({ error: 'Audio file not found on disk.' });
   }
 
-  const safeName = candidate.name.replace(/[^a-z0-9_\-]/gi, '_') + '_extracted.wav';
+  const safeName = candidate.name.replace(/[^a-z0-9_\-]/gi, '_') + `_${meeting.name.replace(/\s+/g, '_')}_extracted.wav`;
   res.setHeader('Content-Type', 'audio/wav');
   res.setHeader('Content-Disposition', `attachment; filename="${safeName}"`);
   fs.createReadStream(filePath).pipe(res);

@@ -3,6 +3,7 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import LoginPage from './pages/LoginPage';
 import CandidatesPage from './pages/CandidatesPage';
 import CandidateDetailPage from './pages/CandidateDetailPage';
+import MeetingDetailPage from './pages/MeetingDetailPage';
 
 interface Session {
   session: string;
@@ -42,19 +43,15 @@ export default function App() {
           <Route path="/login" element={<LoginPage />} />
           <Route
             path="/candidates"
-            element={
-              <RequireAuth>
-                <CandidatesPage />
-              </RequireAuth>
-            }
+            element={<RequireAuth><CandidatesPage /></RequireAuth>}
           />
           <Route
             path="/candidates/:id"
-            element={
-              <RequireAuth>
-                <CandidateDetailPage />
-              </RequireAuth>
-            }
+            element={<RequireAuth><CandidateDetailPage /></RequireAuth>}
+          />
+          <Route
+            path="/candidates/:id/meetings/:meetingId"
+            element={<RequireAuth><MeetingDetailPage /></RequireAuth>}
           />
           <Route path="*" element={<Navigate to="/candidates" replace />} />
         </Routes>

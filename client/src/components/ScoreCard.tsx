@@ -4,6 +4,7 @@ interface ScoreCardProps {
   scores: any;
   candidateName: string;
   candidateId: string;
+  meetingId: string;
 }
 
 const CEFR_COLORS: Record<string, string> = {
@@ -42,7 +43,7 @@ function ScoreBar({ score, max = 100 }: { score: number | null; max?: number }) 
   );
 }
 
-export default function ScoreCard({ scores, candidateName, candidateId }: ScoreCardProps) {
+export default function ScoreCard({ scores, candidateName, candidateId, meetingId }: ScoreCardProps) {
   const [showRaw, setShowRaw] = useState(false);
   const s = scores?.summary;
 
@@ -54,14 +55,12 @@ export default function ScoreCard({ scores, candidateName, candidateId }: ScoreC
     { label: 'Vocabulary',    score: s?.vocabulary?.score,    cefrLevel: s?.vocabulary?.cefr },
   ];
 
-  const audioUrl = `/api/scoring/audio/${candidateId}`;
-  const hasAudioFile = !!scores?.extractedAudioFile;
-  const hasAudioLegacy = !hasAudioFile && !!scores?.extractedAudioPath;
-  const hasAudio = hasAudioFile || hasAudioLegacy;
+  const audioUrl      = `/api/scoring/audio/${candidateId}/${meetingId}`;
+  const hasAudioFile  = !!scores?.extractedAudioFile;
+  const hasAudio      = hasAudioFile;
 
   return (
     <>
-      {/* ── Extracted audio verification box ── */}
       {hasAudio && (
         <div style={styles.audioCard}>
           <div style={styles.audioHeader}>
@@ -70,33 +69,23 @@ export default function ScoreCard({ scores, candidateName, candidateId }: ScoreC
               <div>
                 <div style={styles.audioLabel}>Extracted Audio</div>
                 <div style={styles.audioSub}>
-                  {hasAudioLegacy
-                    ? 'Audio was not retained from previous scoring — re-score to enable playback'
-                    : <>
-                        {scores.segmentsFound === 'full audio'
-                          ? 'Full recording (no timestamps in transcript)'
-                          : `${scores.segmentsFound} segment${scores.segmentsFound !== 1 ? 's' : ''} stitched together`}
-                        {' — '}verify this is {candidateName.split(' ')[0]} speaking
-                      </>
-                  }
+                  {scores.segmentsFound === 'full audio'
+                    ? 'Full recording (no timestamps in transcript)'
+                    : `${scores.segmentsFound} segment${scores.segmentsFound !== 1 ? 's' : ''} stitched together`}
+                  {' — '}verify this is {candidateName.split(' ')[0]} speaking
                 </div>
               </div>
             </div>
-            {hasAudioFile && (
-              <a href={audioUrl} download style={styles.downloadBtn}>
-                ↓ Download WAV
-              </a>
-            )}
+            <a href={audioUrl} download style={styles.downloadBtn}>
+              ↓ Download WAV
+            </a>
           </div>
-          {hasAudioFile && (
-            <audio controls src={audioUrl} style={styles.player}>
-              Your browser does not support audio playback.
-            </audio>
-          )}
+          <audio controls src={audioUrl} style={styles.player}>
+            Your browser does not support audio playback.
+          </audio>
         </div>
       )}
 
-      {/* ── Scores card ── */}
       <div style={styles.card}>
         <div style={styles.header}>
           <h3 style={styles.title}>Scores</h3>
@@ -187,6 +176,7 @@ const styles: Record<string, React.CSSProperties> = {
     fontWeight: 500,
     whiteSpace: 'nowrap',
     flexShrink: 0,
+    textDecoration: 'none',
   },
   player: {
     width: '100%',
