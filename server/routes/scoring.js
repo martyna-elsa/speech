@@ -87,6 +87,12 @@ router.post('/score/:candidateId', async (req, res) => {
     const transcriptContent = await readTranscriptFile(candidate.transcriptPath);
     const segments = extractSegments(transcriptContent, candidate.name);
 
+    if (Array.isArray(segments)) {
+      console.log(`[scoring] ${candidate.name}: ${segments.length} segments`, segments.slice(0,5));
+    } else {
+      console.log(`[scoring] ${candidate.name}: useFullAudio`, segments);
+    }
+
     // Speaker not found in transcript at all
     if (Array.isArray(segments) && segments.length === 0) {
       return res.status(422).json({

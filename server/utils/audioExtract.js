@@ -28,11 +28,13 @@ async function extractAudioSegments(inputFile, segments, outputFile) {
     const segFile = path.join(tmpDir, `seg_${i}_${Date.now()}.wav`);
     segmentFiles.push(segFile);
 
+    // Use output seeking (-ss after -i) for frame-accurate cuts.
+    // This is slower than input seeking but avoids keyframe misalignment.
     await execFileAsync('ffmpeg', [
       '-y',
+      '-i',  inputFile,
       '-ss', String(start),
       '-t',  String(duration),
-      '-i',  inputFile,
       '-vn',                     // no video
       '-acodec', 'pcm_s16le',   // WAV PCM
       '-ar', '16000',            // 16 kHz (good for speech recognition / scoring)
