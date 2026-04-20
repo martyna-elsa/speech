@@ -3,7 +3,8 @@ import axios from 'axios';
 
 type Step = 'form' | 'ready' | 'recording' | 'review' | 'uploading' | 'success';
 
-const DURATION = 60;
+const DURATION   = 60;
+const MIN_SUBMIT = 30;
 
 const PROMPTS = [
   'Tell us about your background…',
@@ -140,11 +141,20 @@ export default function ApplyPage() {
     }
   };
 
+  // Stop early and go to review (save recording)
+  const handleStopEarly = () => {
+    if (timerRef.current) { clearInterval(timerRef.current); timerRef.current = null; }
+    if (recRef.current?.state === 'recording') {
+      recRef.current.stop(); // onstop will save blob → 'review'
+    }
+  };
+
+  // Stop and discard → back to 'ready'
   const handleStopAndReRecord = () => {
     discardRef.current = true;
     if (timerRef.current) { clearInterval(timerRef.current); timerRef.current = null; }
     if (recRef.current?.state === 'recording') {
-      recRef.current.stop(); // onstop handler will see discardRef and go to 'ready'
+      recRef.current.stop();
     } else {
       discardRef.current = false;
       cleanup();
@@ -319,12 +329,51 @@ export default function ApplyPage() {
                 }} />
               </div>
               <div style={s.progressLabels}>
-                <span>0:00</span><span>1:00</span>
+                <span>0:00</span>
+                <span style={{ color: '#8a84ff' }}>0:{MIN_SUBMIT} min</span>
+                <span>1:00</span>
               </div>
 
-              <button style={s.stopBtn} onClick={handleStopAndReRecord}>
-                ↺ Stop &amp; Re-record
-              </button>
+              {/* Phase hint */}
+              {(() => {
+                const elapsed = DURATION - timeLeft;
+                if (elapsed < MIN_SUBMIT) {
+                  return (
+                    <div style={s.phaseHint}>
+                      <span style={s.phaseIconWarn}>⏱</span>
+                      Keep going — you need at least <strong>30 seconds</strong> before you can submit.
+                    </div>
+                  );
+                }
+                return (
+                  <div style={{ ...s.phaseHint, ...s.phaseHintGood }}>
+                    <span style={s.phaseIconOk}>✓</span>
+                    Good! You can stop and submit now, or keep going for a stronger assessment.
+                  </div>
+                );
+              })()}
+
+              {/* Stop actions — change based on phase */}
+              {(() => {
+                const elapsed = DURATION - timeLeft;
+                if (elapsed < MIN_SUBMIT) {
+                  return (
+                    <button style={s.stopBtn} onClick={handleStopAndReRecord}>
+                      ↺ Stop &amp; Re-record
+                    </button>
+                  );
+                }
+                return (
+                  <div style={s.stopBtnRow}>
+                    <button style={s.stopBtn} onClick={handleStopAndReRecord}>
+                      ↺ Re-record
+                    </button>
+                    <button style={s.stopSubmitBtn} onClick={handleStopEarly}>
+                      ■ Stop &amp; Submit
+                    </button>
+                  </div>
+                );
+              })()}
             </div>
           )}
 
@@ -469,12 +518,31 @@ const s: Record<string, React.CSSProperties> = {
     background: 'linear-gradient(90deg, #6c63ff, #ef4444)',
     transition: 'width 1s linear',
   },
-  progressLabels: { display: 'flex', justifyContent: 'space-between', fontSize: 11, color: '#8b8fa8' },
+  progressLabels: { display: 'flex', justifyContent: 'space-between', fontSize: 11, color: '#8b8fa8', marginBottom: 12 },
+  phaseHint: {
+    display: 'flex', alignItems: 'flex-start', gap: 8,
+    padding: '10px 14px', borderRadius: 10, marginBottom: 12,
+    background: 'rgba(245,158,11,0.08)', border: '1px solid rgba(245,158,11,0.25)',
+    color: '#c5a55a', fontSize: 13, lineHeight: 1.5,
+  },
+  phaseHintGood: {
+    background: 'rgba(34,197,94,0.08)', border: '1px solid rgba(34,197,94,0.25)',
+    color: '#4ade80',
+  },
+  phaseIconWarn: { fontSize: 14, flexShrink: 0, marginTop: 1 },
+  phaseIconOk:   { fontSize: 14, flexShrink: 0, marginTop: 1 },
+  stopBtnRow: { display: 'flex', gap: 10 },
   stopBtn: {
-    width: '100%', marginTop: 16, padding: '12px', borderRadius: 10,
+    flex: 1, padding: '12px', borderRadius: 10,
     border: '1px solid #3a2020', background: 'rgba(239,68,68,0.08)',
     color: '#ef4444', fontSize: 14, fontWeight: 500, cursor: 'pointer',
-    fontFamily: 'inherit', transition: 'background 0.15s',
+    fontFamily: 'inherit',
+  },
+  stopSubmitBtn: {
+    flex: 1, padding: '12px', borderRadius: 10, border: 'none',
+    background: 'linear-gradient(135deg, #6c63ff, #8a84ff)',
+    color: '#fff', fontSize: 14, fontWeight: 600, cursor: 'pointer',
+    fontFamily: 'inherit',
   },
 
   // Review step
