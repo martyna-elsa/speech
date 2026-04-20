@@ -84,6 +84,11 @@ export default function LoginPage() {
             {loading ? 'Signing in…' : 'Sign In'}
           </button>
         </form>
+
+        <p style={styles.footer}>
+          Are you an applicant?{' '}
+          <a href="/apply" style={styles.footerLink}>Submit a recording</a>
+        </p>
       </div>
     </div>
   );
@@ -160,4 +165,6 @@ const styles: Record<string, React.CSSProperties> = {
     marginTop: 4,
     transition: 'opacity 0.2s, transform 0.1s',
   },
+  footer: { fontSize: 13, color: '#8b8fa8', textAlign: 'center', marginTop: 24 },
+  footerLink: { color: '#8a84ff', textDecoration: 'none', fontWeight: 500 },
 };
