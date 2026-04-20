@@ -122,7 +122,10 @@ export default function MeetingDetailPage() {
                 {isApplicant && <span style={styles.applicantBadge}>Applicant Flow</span>}
               </div>
               <p style={styles.meetingMeta}>
-                {candidate.name} · {new Date(meeting.createdAt).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' })}
+                {candidate.name} · Submitted {new Date(meeting.createdAt).toLocaleString(undefined, {
+                  year: 'numeric', month: 'short', day: 'numeric',
+                  hour: '2-digit', minute: '2-digit',
+                })}
               </p>
             </div>
           </div>

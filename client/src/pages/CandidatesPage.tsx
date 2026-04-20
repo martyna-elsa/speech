@@ -5,6 +5,7 @@ import Layout from '../components/Layout';
 
 interface Meeting {
   id: string;
+  createdAt: string;
   scores?: any;
   recordingName?: string;
   transcriptName?: string;
@@ -214,9 +215,18 @@ export default function CandidatesPage() {
                   {eps != null && (
                     <span style={styles.epsScore}>EPS {eps}</span>
                   )}
-                  <span style={styles.meetingCount}>
-                    {c.meetings.length} meeting{c.meetings.length !== 1 ? 's' : ''}
-                  </span>
+                  {applicant && c.meetings.length > 0 ? (() => {
+                    const latest = [...c.meetings].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())[0];
+                    return (
+                      <span style={styles.meetingCount} title={new Date(latest.createdAt).toLocaleString()}>
+                        {c.meetings.length} submission{c.meetings.length !== 1 ? 's' : ''} · {new Date(latest.createdAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                      </span>
+                    );
+                  })() : (
+                    <span style={styles.meetingCount}>
+                      {c.meetings.length} meeting{c.meetings.length !== 1 ? 's' : ''}
+                    </span>
+                  )}
                 </div>
               </div>
             );

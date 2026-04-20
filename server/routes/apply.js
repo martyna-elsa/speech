@@ -29,7 +29,7 @@ const upload = multer({ storage, limits: { fileSize: 500 * 1024 * 1024 } });
 
 // POST /api/apply
 // Public — no auth required. Accepts name, email, recording file.
-// Creates a candidate + meeting tagged source:'applicant'.
+// Finds or creates a candidate by email (source:'applicant') and appends a new meeting.
 router.post('/', upload.single('recording'), (req, res) => {
   const { name, email } = req.body;
 
@@ -37,19 +37,32 @@ router.post('/', upload.single('recording'), (req, res) => {
   if (!email || !email.trim()) return res.status(400).json({ error: 'Email is required' });
   if (!req.file) return res.status(400).json({ error: 'Recording file is required' });
 
-  const candidate = {
-    id: uuidv4(),
-    name: name.trim(),
-    email: email.trim(),
-    createdAt: new Date().toISOString(),
-    source: 'applicant',
-    meetings: [],
-  };
+  const normalEmail = email.trim().toLowerCase();
+  const now = new Date().toISOString();
 
+  // Try to find existing applicant profile with same email
+  let candidate = Array.from(candidates.values()).find(
+    c => c.source === 'applicant' && c.email.toLowerCase() === normalEmail
+  );
+
+  if (!candidate) {
+    candidate = {
+      id: uuidv4(),
+      name: name.trim(),
+      email: email.trim(),
+      createdAt: now,
+      source: 'applicant',
+      meetings: [],
+    };
+    candidates.set(candidate.id, candidate);
+  }
+
+  const submissionNumber = candidate.meetings.length + 1;
   const meeting = {
     id: uuidv4(),
-    name: 'Applicant Recording',
-    createdAt: new Date().toISOString(),
+    name: `Applicant Recording #${submissionNumber}`,
+    createdAt: now,
+    submittedAt: now,
     source: 'applicant',
     transcriptPath: null,
     transcriptName: null,
@@ -59,7 +72,6 @@ router.post('/', upload.single('recording'), (req, res) => {
   };
 
   candidate.meetings.push(meeting);
-  candidates.set(candidate.id, candidate);
   save(candidates);
 
   res.status(201).json({
@@ -68,6 +80,7 @@ router.post('/', upload.single('recording'), (req, res) => {
     meetingId: meeting.id,
     name: candidate.name,
     email: candidate.email,
+    submissionNumber,
     recordingName: req.file.originalname,
   });
 });
