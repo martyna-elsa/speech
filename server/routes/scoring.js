@@ -81,14 +81,25 @@ router.post('/score/:candidateId/:meetingId', async (req, res) => {
   const meeting = candidate.meetings.find(m => m.id === meetingId);
   if (!meeting) return res.status(404).json({ error: 'Meeting not found' });
 
-  if (!meeting.transcriptPath || !meeting.recordingPath) {
-    return res.status(400).json({ error: 'Both transcript and recording must be uploaded first' });
+  const isApplicant = meeting.source === 'applicant' || candidate.source === 'applicant';
+
+  if (isApplicant) {
+    if (!meeting.recordingPath) {
+      return res.status(400).json({ error: 'Recording must be uploaded first' });
+    }
+  } else {
+    if (!meeting.transcriptPath || !meeting.recordingPath) {
+      return res.status(400).json({ error: 'Both transcript and recording must be uploaded first' });
+    }
   }
 
   try {
-    // 1. Parse transcript for candidate speech segments
-    const transcriptContent = await readTranscriptFile(meeting.transcriptPath);
-    const segments = extractSegments(transcriptContent, candidate.name);
+    // 1. Parse transcript for candidate speech segments (skip for applicant flow)
+    let segments = null;
+    if (!isApplicant && meeting.transcriptPath) {
+      const transcriptContent = await readTranscriptFile(meeting.transcriptPath);
+      segments = extractSegments(transcriptContent, candidate.name);
+    }
 
     if (Array.isArray(segments)) {
       console.log(`[scoring] ${candidate.name} / ${meeting.name}: ${segments.length} raw segments`);

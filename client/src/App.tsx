@@ -4,6 +4,7 @@ import LoginPage from './pages/LoginPage';
 import CandidatesPage from './pages/CandidatesPage';
 import CandidateDetailPage from './pages/CandidateDetailPage';
 import MeetingDetailPage from './pages/MeetingDetailPage';
+import ApplyPage from './pages/ApplyPage';
 
 interface Session {
   session: string;
@@ -40,6 +41,10 @@ export default function App() {
     <AppContext.Provider value={{ session, setSession }}>
       <BrowserRouter>
         <Routes>
+          {/* Public applicant flow */}
+          <Route path="/apply" element={<ApplyPage />} />
+
+          {/* Recruiter flow — requires login */}
           <Route path="/login" element={<LoginPage />} />
           <Route
             path="/candidates"
@@ -53,7 +58,9 @@ export default function App() {
             path="/candidates/:id/meetings/:meetingId"
             element={<RequireAuth><MeetingDetailPage /></RequireAuth>}
           />
-          <Route path="*" element={<Navigate to="/candidates" replace />} />
+
+          {/* Default: applicants go to /apply, recruiter root goes to /candidates */}
+          <Route path="*" element={<Navigate to="/apply" replace />} />
         </Routes>
       </BrowserRouter>
     </AppContext.Provider>

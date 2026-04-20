@@ -12,6 +12,7 @@ app.use(express.json());
 app.use('/api/auth',       require('./routes/auth'));
 app.use('/api/candidates', require('./routes/candidates').router);
 app.use('/api/scoring',    require('./routes/scoring'));
+app.use('/api/apply',      require('./routes/apply'));
 app.get('/api/health', (req, res) => res.json({ status: 'ok' }));
 
 // Serve built React frontend (production)

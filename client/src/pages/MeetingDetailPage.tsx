@@ -9,6 +9,7 @@ interface Meeting {
   id: string;
   name: string;
   createdAt: string;
+  source?: string;
   transcriptPath?: string;
   transcriptName?: string;
   recordingPath?: string;
@@ -20,6 +21,7 @@ interface Candidate {
   id: string;
   name: string;
   email: string;
+  source?: string;
   meetings: Meeting[];
 }
 
@@ -104,7 +106,8 @@ export default function MeetingDetailPage() {
     </Layout>
   );
 
-  const canScore = !!(meeting.transcriptPath && meeting.recordingPath);
+  const isApplicant = meeting.source === 'applicant' || candidate.source === 'applicant';
+  const canScore = isApplicant ? !!meeting.recordingPath : !!(meeting.transcriptPath && meeting.recordingPath);
 
   return (
     <Layout back={`/candidates/${id}`} title={meeting.name}>
@@ -112,9 +115,12 @@ export default function MeetingDetailPage() {
         {/* Header */}
         <div style={styles.header}>
           <div style={styles.headerLeft}>
-            <div style={styles.meetingIcon}>📋</div>
+            <div style={styles.meetingIcon}>{isApplicant ? '🎤' : '📋'}</div>
             <div>
-              <h2 style={styles.meetingTitle}>{meeting.name}</h2>
+              <div style={styles.titleRow}>
+                <h2 style={styles.meetingTitle}>{meeting.name}</h2>
+                {isApplicant && <span style={styles.applicantBadge}>Applicant Flow</span>}
+              </div>
               <p style={styles.meetingMeta}>
                 {candidate.name} · {new Date(meeting.createdAt).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' })}
               </p>
@@ -125,36 +131,42 @@ export default function MeetingDetailPage() {
         <div style={styles.columns}>
           {/* Left: Upload + Score */}
           <div style={styles.col}>
-            {/* Upload */}
+            {/* Upload section */}
             <div style={styles.section}>
               <h3 style={styles.sectionTitle}>Files</h3>
               <p style={styles.sectionDesc}>
-                Upload the meeting transcript and recording. The transcript identifies which parts of the audio are the candidate speaking.
+                {isApplicant
+                  ? 'This is a self-submitted applicant recording. The full audio will be scored directly.'
+                  : 'Upload the meeting transcript and recording. The transcript identifies which parts of the audio are the candidate speaking.'}
               </p>
 
               <div style={styles.uploadArea}>
-                <div style={styles.uploadField}>
-                  <div style={styles.uploadLabel}>
-                    <span style={styles.uploadIcon}>📄</span>
-                    <div>
-                      <div style={styles.uploadFieldTitle}>Transcript</div>
-                      {meeting.transcriptName ? (
-                        <div style={styles.uploadedName}>✓ {meeting.transcriptName}</div>
-                      ) : (
-                        <div style={styles.uploadHint}>SRT, VTT, JSON, DOCX, or plain text</div>
-                      )}
+                {/* Transcript — only shown for Recruiter flow */}
+                {!isApplicant && (
+                  <div style={styles.uploadField}>
+                    <div style={styles.uploadLabel}>
+                      <span style={styles.uploadIcon}>📄</span>
+                      <div>
+                        <div style={styles.uploadFieldTitle}>Transcript</div>
+                        {meeting.transcriptName ? (
+                          <div style={styles.uploadedName}>✓ {meeting.transcriptName}</div>
+                        ) : (
+                          <div style={styles.uploadHint}>SRT, VTT, JSON, DOCX, or plain text</div>
+                        )}
+                      </div>
                     </div>
+                    <input
+                      ref={transcriptRef}
+                      type="file"
+                      accept=".srt,.vtt,.txt,.json,.docx"
+                      style={styles.fileInput}
+                      id="transcript-upload"
+                    />
+                    <label htmlFor="transcript-upload" style={styles.chooseBtn}>Choose</label>
                   </div>
-                  <input
-                    ref={transcriptRef}
-                    type="file"
-                    accept=".srt,.vtt,.txt,.json,.docx"
-                    style={styles.fileInput}
-                    id="transcript-upload"
-                  />
-                  <label htmlFor="transcript-upload" style={styles.chooseBtn}>Choose</label>
-                </div>
+                )}
 
+                {/* Recording */}
                 <div style={styles.uploadField}>
                   <div style={styles.uploadLabel}>
                     <span style={styles.uploadIcon}>🎬</span>
@@ -170,7 +182,7 @@ export default function MeetingDetailPage() {
                   <input
                     ref={recordingRef}
                     type="file"
-                    accept="audio/*,video/*,.mp4,.mp3,.wav,.m4a,.webm,.ogg,.flac"
+                    accept="audio/*,video/*,.mp4,.mp3,.wav,.m4a,.webm,.ogg,.flac,.mov"
                     style={styles.fileInput}
                     id="recording-upload"
                   />
@@ -185,11 +197,13 @@ export default function MeetingDetailPage() {
               </div>
             </div>
 
-            {/* Score */}
+            {/* Score section */}
             <div style={styles.section}>
               <h3 style={styles.sectionTitle}>Score Candidate</h3>
               <p style={styles.sectionDesc}>
-                Once both files are uploaded, extract and score the candidate's speech against ELSA.
+                {isApplicant
+                  ? 'Send the full recording to ELSA for speech scoring.'
+                  : 'Extract and score the candidate\'s speech segments against ELSA.'}
               </p>
 
               {scoreError && <div style={{ ...styles.error, marginBottom: 16 }}>{scoreError}</div>}
@@ -200,17 +214,19 @@ export default function MeetingDetailPage() {
                 disabled={!canScore || scoring}
               >
                 {scoring
-                  ? '⏳ Extracting audio & scoring… (may take a minute)'
+                  ? '⏳ Scoring… (may take a minute)'
                   : meeting.scores ? '🔄 Re-score' : '🚀 Score Candidate'}
               </button>
 
               {!canScore && (
-                <p style={styles.hintText}>↑ Upload both transcript and recording first</p>
+                <p style={styles.hintText}>
+                  ↑ Upload {isApplicant ? 'recording' : 'both transcript and recording'} first
+                </p>
               )}
             </div>
           </div>
 
-          {/* Right: Scores */}
+          {/* Right: Scores — visible to admin only (page is behind RequireAuth) */}
           <div style={styles.col}>
             {meeting.scores ? (
               <ScoreCard
@@ -237,27 +253,23 @@ const styles: Record<string, React.CSSProperties> = {
   root: {},
   empty: { textAlign: 'center', padding: 60, color: '#8b8fa8' },
   header: {
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    background: '#1a1d27',
-    border: '1px solid #2e3150',
-    borderRadius: 16,
-    padding: '20px 24px',
-    marginBottom: 28,
+    display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+    background: '#1a1d27', border: '1px solid #2e3150',
+    borderRadius: 16, padding: '20px 24px', marginBottom: 28,
   },
   headerLeft: { display: 'flex', alignItems: 'center', gap: 16 },
   meetingIcon: { fontSize: 32 },
-  meetingTitle: { fontSize: 20, fontWeight: 700, color: '#e8eaf6', marginBottom: 4 },
+  titleRow: { display: 'flex', alignItems: 'center', gap: 10, marginBottom: 4 },
+  meetingTitle: { fontSize: 20, fontWeight: 700, color: '#e8eaf6' },
+  applicantBadge: {
+    fontSize: 11, fontWeight: 700, padding: '3px 9px', borderRadius: 99,
+    background: 'rgba(245,158,11,0.15)', border: '1px solid rgba(245,158,11,0.4)',
+    color: '#f59e0b', textTransform: 'uppercase' as const, letterSpacing: '0.3px',
+  },
   meetingMeta: { fontSize: 13, color: '#8b8fa8' },
   columns: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 24, alignItems: 'start' },
   col: { display: 'flex', flexDirection: 'column', gap: 20 },
-  section: {
-    background: '#1a1d27',
-    border: '1px solid #2e3150',
-    borderRadius: 16,
-    padding: 24,
-  },
+  section: { background: '#1a1d27', border: '1px solid #2e3150', borderRadius: 16, padding: 24 },
   sectionTitle: { fontSize: 15, fontWeight: 600, color: '#e8eaf6', marginBottom: 8 },
   sectionDesc: { fontSize: 13, color: '#8b8fa8', marginBottom: 20, lineHeight: 1.6 },
   uploadArea: { display: 'flex', flexDirection: 'column', gap: 14 },

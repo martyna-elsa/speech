@@ -3,15 +3,23 @@ import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import Layout from '../components/Layout';
 
+interface Meeting {
+  id: string;
+  scores?: any;
+  recordingName?: string;
+  transcriptName?: string;
+}
+
 interface Candidate {
   id: string;
   name: string;
   email: string;
   createdAt: string;
-  scores: any;
-  transcriptName?: string;
-  recordingName?: string;
+  source?: string;
+  meetings: Meeting[];
 }
+
+type FlowFilter = 'all' | 'recruiter' | 'applicant';
 
 export default function CandidatesPage() {
   const navigate = useNavigate();
@@ -21,6 +29,7 @@ export default function CandidatesPage() {
   const [form, setForm] = useState({ name: '', email: '' });
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState('');
+  const [filter, setFilter] = useState<FlowFilter>('all');
 
   const fetchCandidates = async () => {
     try {
@@ -50,32 +59,71 @@ export default function CandidatesPage() {
 
   const handleDelete = async (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
-    if (!confirm('Delete this candidate?')) return;
+    if (!confirm('Delete this candidate and all their data?')) return;
     try {
       await axios.delete(`/api/candidates/${id}`);
       setCandidates(c => c.filter(x => x.id !== id));
     } catch (_) {}
   };
 
-  const getStatus = (c: Candidate) => {
-    if (c.scores) return { label: 'Scored', color: '#22c55e' };
-    if (c.transcriptName && c.recordingName) return { label: 'Ready to Score', color: '#6c63ff' };
-    if (c.transcriptName || c.recordingName) return { label: 'Files Partial', color: '#f59e0b' };
+  const getSummaryStatus = (c: Candidate) => {
+    const scored = c.meetings.some(m => m.scores);
+    const hasRecording = c.meetings.some(m => m.recordingName);
+    if (scored) return { label: 'Scored', color: '#22c55e' };
+    if (hasRecording) return { label: 'Awaiting Score', color: '#f59e0b' };
     return { label: 'No Files', color: '#8b8fa8' };
   };
 
+  const getBestEps = (c: Candidate) => {
+    const scores = c.meetings.map(m => m.scores?.summary?.eps).filter(s => s != null);
+    return scores.length > 0 ? Math.max(...scores) : null;
+  };
+
+  const isApplicant = (c: Candidate) => c.source === 'applicant';
+
+  const filtered = candidates.filter(c => {
+    if (filter === 'applicant') return isApplicant(c);
+    if (filter === 'recruiter') return !isApplicant(c);
+    return true;
+  });
+
+  const recruiterCount  = candidates.filter(c => !isApplicant(c)).length;
+  const applicantCount  = candidates.filter(c =>  isApplicant(c)).length;
+
   return (
     <Layout title="Candidates">
+      {/* Top bar */}
       <div style={styles.topBar}>
         <div>
           <h2 style={styles.heading}>Candidates</h2>
-          <p style={styles.subheading}>{candidates.length} candidate{candidates.length !== 1 ? 's' : ''}</p>
+          <p style={styles.subheading}>{candidates.length} total</p>
         </div>
         <button style={styles.addBtn} onClick={() => setShowForm(true)}>
           + Add Candidate
         </button>
       </div>
 
+      {/* Flow tabs */}
+      <div style={styles.tabs}>
+        {([
+          { key: 'all',       label: 'All',             count: candidates.length },
+          { key: 'recruiter', label: 'Recruiter Flow',  count: recruiterCount },
+          { key: 'applicant', label: 'Applicant Flow',  count: applicantCount },
+        ] as { key: FlowFilter; label: string; count: number }[]).map(tab => (
+          <button
+            key={tab.key}
+            style={{ ...styles.tab, ...(filter === tab.key ? styles.tabActive : {}) }}
+            onClick={() => setFilter(tab.key)}
+          >
+            {tab.label}
+            <span style={{ ...styles.tabCount, ...(filter === tab.key ? styles.tabCountActive : {}) }}>
+              {tab.count}
+            </span>
+          </button>
+        ))}
+      </div>
+
+      {/* Create candidate form */}
       {showForm && (
         <div style={styles.formCard}>
           <h3 style={styles.formTitle}>New Candidate</h3>
@@ -118,23 +166,39 @@ export default function CandidatesPage() {
 
       {loading ? (
         <div style={styles.empty}>Loading…</div>
-      ) : candidates.length === 0 ? (
+      ) : filtered.length === 0 ? (
         <div style={styles.emptyState}>
           <div style={styles.emptyIcon}>👤</div>
-          <p style={styles.emptyText}>No candidates yet</p>
-          <p style={styles.emptySubtext}>Add your first candidate to get started</p>
+          <p style={styles.emptyText}>
+            {filter === 'applicant' ? 'No applicant submissions yet' :
+             filter === 'recruiter' ? 'No recruiter candidates yet' :
+             'No candidates yet'}
+          </p>
+          <p style={styles.emptySubtext}>
+            {filter === 'applicant'
+              ? 'Share the /apply link so candidates can submit their recordings'
+              : 'Add your first candidate to get started'}
+          </p>
         </div>
       ) : (
         <div style={styles.grid}>
-          {candidates.map(c => {
-            const status = getStatus(c);
-            const eps = c.scores?.summary?.eps;
+          {filtered.map(c => {
+            const status = getSummaryStatus(c);
+            const eps    = getBestEps(c);
+            const applicant = isApplicant(c);
             return (
               <div key={c.id} style={styles.card} onClick={() => navigate(`/candidates/${c.id}`)}>
                 <div style={styles.cardHeader}>
-                  <div style={styles.avatar}>{c.name[0]?.toUpperCase()}</div>
-                  <div>
-                    <div style={styles.candidateName}>{c.name}</div>
+                  <div style={{ ...styles.avatar, background: applicant ? 'linear-gradient(135deg, #f59e0b, #fbbf24)' : 'linear-gradient(135deg, #6c63ff, #8a84ff)' }}>
+                    {c.name[0]?.toUpperCase()}
+                  </div>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={styles.nameRow}>
+                      <div style={styles.candidateName}>{c.name}</div>
+                      {applicant && (
+                        <span style={styles.applicantBadge}>Applicant</span>
+                      )}
+                    </div>
                     <div style={styles.candidateEmail}>{c.email}</div>
                   </div>
                   <button
@@ -147,9 +211,12 @@ export default function CandidatesPage() {
                   <span style={{ ...styles.badge, color: status.color, borderColor: status.color + '44', background: status.color + '11' }}>
                     {status.label}
                   </span>
-                  {eps !== null && eps !== undefined && (
+                  {eps != null && (
                     <span style={styles.epsScore}>EPS {eps}</span>
                   )}
+                  <span style={styles.meetingCount}>
+                    {c.meetings.length} meeting{c.meetings.length !== 1 ? 's' : ''}
+                  </span>
                 </div>
               </div>
             );
@@ -161,50 +228,45 @@ export default function CandidatesPage() {
 }
 
 const styles: Record<string, React.CSSProperties> = {
-  topBar: { display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 32 },
+  topBar: { display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 20 },
   heading: { fontSize: 26, fontWeight: 700, color: '#e8eaf6' },
   subheading: { fontSize: 14, color: '#8b8fa8', marginTop: 4 },
   addBtn: {
-    padding: '10px 20px',
-    borderRadius: 10,
-    border: 'none',
+    padding: '10px 20px', borderRadius: 10, border: 'none',
     background: 'linear-gradient(135deg, #6c63ff, #8a84ff)',
-    color: '#fff',
-    fontSize: 14,
-    fontWeight: 600,
+    color: '#fff', fontSize: 14, fontWeight: 600, cursor: 'pointer',
   },
-  formCard: {
-    background: '#1a1d27',
-    border: '1px solid #2e3150',
-    borderRadius: 16,
-    padding: 28,
-    marginBottom: 28,
+  tabs: { display: 'flex', gap: 8, marginBottom: 24 },
+  tab: {
+    display: 'flex', alignItems: 'center', gap: 8,
+    padding: '8px 16px', borderRadius: 10,
+    border: '1px solid #2e3150', background: 'transparent',
+    color: '#8b8fa8', fontSize: 13, fontWeight: 500, cursor: 'pointer',
+    fontFamily: 'inherit', transition: 'all 0.15s',
   },
+  tabActive: {
+    background: 'rgba(108,99,255,0.15)',
+    border: '1px solid #6c63ff',
+    color: '#8a84ff',
+  },
+  tabCount: {
+    padding: '2px 7px', borderRadius: 99,
+    background: '#22253a', color: '#8b8fa8', fontSize: 11, fontWeight: 600,
+  },
+  tabCountActive: { background: 'rgba(108,99,255,0.3)', color: '#8a84ff' },
+  formCard: { background: '#1a1d27', border: '1px solid #2e3150', borderRadius: 16, padding: 28, marginBottom: 28 },
   formTitle: { fontSize: 16, fontWeight: 600, marginBottom: 20, color: '#e8eaf6' },
   form: { display: 'flex', flexDirection: 'column', gap: 16 },
   formRow: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 },
   field: { display: 'flex', flexDirection: 'column', gap: 6 },
   label: { fontSize: 12, fontWeight: 500, color: '#8b8fa8', textTransform: 'uppercase', letterSpacing: '0.5px' },
   input: {
-    padding: '11px 14px',
-    borderRadius: 8,
-    border: '1px solid #2e3150',
-    background: '#0f1117',
-    color: '#e8eaf6',
-    fontSize: 14,
-    outline: 'none',
+    padding: '11px 14px', borderRadius: 8, border: '1px solid #2e3150',
+    background: '#0f1117', color: '#e8eaf6', fontSize: 14, outline: 'none', fontFamily: 'inherit',
   },
   formActions: { display: 'flex', justifyContent: 'flex-end', gap: 12 },
-  cancelBtn: { padding: '10px 18px', borderRadius: 8, border: '1px solid #2e3150', background: 'transparent', color: '#8b8fa8', fontSize: 14 },
-  createBtn: {
-    padding: '10px 20px',
-    borderRadius: 8,
-    border: 'none',
-    background: 'linear-gradient(135deg, #6c63ff, #8a84ff)',
-    color: '#fff',
-    fontSize: 14,
-    fontWeight: 600,
-  },
+  cancelBtn: { padding: '10px 18px', borderRadius: 8, border: '1px solid #2e3150', background: 'transparent', color: '#8b8fa8', fontSize: 14, cursor: 'pointer', fontFamily: 'inherit' },
+  createBtn: { padding: '10px 20px', borderRadius: 8, border: 'none', background: 'linear-gradient(135deg, #6c63ff, #8a84ff)', color: '#fff', fontSize: 14, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' },
   error: { padding: '10px 14px', borderRadius: 8, background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.3)', color: '#ef4444', fontSize: 13 },
   empty: { textAlign: 'center', padding: 60, color: '#8b8fa8' },
   emptyState: { textAlign: 'center', padding: '80px 20px' },
@@ -213,51 +275,26 @@ const styles: Record<string, React.CSSProperties> = {
   emptySubtext: { fontSize: 14, color: '#8b8fa8' },
   grid: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: 16 },
   card: {
-    background: '#1a1d27',
-    border: '1px solid #2e3150',
-    borderRadius: 14,
-    padding: 20,
-    cursor: 'pointer',
-    transition: 'border-color 0.2s, transform 0.1s',
+    background: '#1a1d27', border: '1px solid #2e3150', borderRadius: 14,
+    padding: 20, cursor: 'pointer', transition: 'border-color 0.2s',
   },
   cardHeader: { display: 'flex', alignItems: 'flex-start', gap: 14, marginBottom: 16, position: 'relative' },
   avatar: {
-    width: 44,
-    height: 44,
-    borderRadius: 12,
-    background: 'linear-gradient(135deg, #6c63ff, #8a84ff)',
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    fontSize: 18,
-    fontWeight: 700,
-    color: '#fff',
-    flexShrink: 0,
+    width: 44, height: 44, borderRadius: 12,
+    display: 'flex', alignItems: 'center', justifyContent: 'center',
+    fontSize: 18, fontWeight: 700, color: '#fff', flexShrink: 0,
   },
-  candidateName: { fontSize: 15, fontWeight: 600, color: '#e8eaf6', marginBottom: 2 },
+  nameRow: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' as const, marginBottom: 2 },
+  candidateName: { fontSize: 15, fontWeight: 600, color: '#e8eaf6' },
   candidateEmail: { fontSize: 13, color: '#8b8fa8' },
-  deleteBtn: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    background: 'transparent',
-    border: 'none',
-    color: '#8b8fa8',
-    fontSize: 16,
-    padding: 4,
-    lineHeight: 1,
+  applicantBadge: {
+    fontSize: 10, fontWeight: 700, padding: '2px 7px', borderRadius: 99,
+    background: 'rgba(245,158,11,0.15)', border: '1px solid rgba(245,158,11,0.4)',
+    color: '#f59e0b', letterSpacing: '0.3px', textTransform: 'uppercase' as const,
   },
-  cardFooter: { display: 'flex', alignItems: 'center', justifyContent: 'space-between' },
-  badge: {
-    fontSize: 12,
-    fontWeight: 600,
-    padding: '4px 10px',
-    borderRadius: 20,
-    border: '1px solid',
-  },
-  epsScore: {
-    fontSize: 13,
-    fontWeight: 700,
-    color: '#8a84ff',
-  },
+  deleteBtn: { position: 'absolute', top: 0, right: 0, background: 'transparent', border: 'none', color: '#8b8fa8', fontSize: 16, padding: 4, lineHeight: 1, cursor: 'pointer' },
+  cardFooter: { display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' as const },
+  badge: { fontSize: 12, fontWeight: 600, padding: '4px 10px', borderRadius: 20, border: '1px solid' },
+  epsScore: { fontSize: 13, fontWeight: 700, color: '#8a84ff' },
+  meetingCount: { fontSize: 12, color: '#8b8fa8', marginLeft: 'auto' },
 };
