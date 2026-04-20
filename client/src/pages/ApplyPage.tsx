@@ -35,6 +35,7 @@ export default function ApplyPage() {
   const canvasRef  = useRef<HTMLCanvasElement>(null);
   const animRef    = useRef<number>(0);
   const timerRef   = useRef<ReturnType<typeof setInterval> | null>(null);
+  const discardRef = useRef(false);
 
   const promptIdx = Math.min(3, Math.floor((DURATION - timeLeft) / 15));
 
@@ -106,6 +107,14 @@ export default function ApplyPage() {
       chunks.current = [];
       rec.ondataavailable = e => { if (e.data.size > 0) chunks.current.push(e.data); };
       rec.onstop = () => {
+        if (discardRef.current) {
+          discardRef.current = false;
+          cleanup();
+          setBlob(null);
+          setTimeLeft(DURATION);
+          setStep('ready');
+          return;
+        }
         const blob = new Blob(chunks.current, { type: mime.split(';')[0] });
         setBlob(blob);
         cleanup();
@@ -128,6 +137,20 @@ export default function ApplyPage() {
       setStep('recording');
     } catch {
       setMicError('Microphone access denied. Please allow microphone access in your browser and try again.');
+    }
+  };
+
+  const handleStopAndReRecord = () => {
+    discardRef.current = true;
+    if (timerRef.current) { clearInterval(timerRef.current); timerRef.current = null; }
+    if (recRef.current?.state === 'recording') {
+      recRef.current.stop(); // onstop handler will see discardRef and go to 'ready'
+    } else {
+      discardRef.current = false;
+      cleanup();
+      setBlob(null);
+      setTimeLeft(DURATION);
+      setStep('ready');
     }
   };
 
@@ -298,6 +321,10 @@ export default function ApplyPage() {
               <div style={s.progressLabels}>
                 <span>0:00</span><span>1:00</span>
               </div>
+
+              <button style={s.stopBtn} onClick={handleStopAndReRecord}>
+                ↺ Stop &amp; Re-record
+              </button>
             </div>
           )}
 
@@ -443,6 +470,12 @@ const s: Record<string, React.CSSProperties> = {
     transition: 'width 1s linear',
   },
   progressLabels: { display: 'flex', justifyContent: 'space-between', fontSize: 11, color: '#8b8fa8' },
+  stopBtn: {
+    width: '100%', marginTop: 16, padding: '12px', borderRadius: 10,
+    border: '1px solid #3a2020', background: 'rgba(239,68,68,0.08)',
+    color: '#ef4444', fontSize: 14, fontWeight: 500, cursor: 'pointer',
+    fontFamily: 'inherit', transition: 'background 0.15s',
+  },
 
   // Review step
   doneIcon: { fontSize: 52, marginBottom: 16 },
